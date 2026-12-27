@@ -1,51 +1,18 @@
-// Simple offline cache for /parking/
-const CACHE = "parking-pwa-v1";
-const ASSETS = [
-  "/parking/",
-  "/parking/index.html",
-  "/parking/manifest.json",
-  "/parking/icons/icon-192.png",
-  "/parking/icons/icon-512.png",
-  "/parking/icons/icon-192-maskable.png",
-  "/parking/icons/icon-512-maskable.png"
-];
-
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
-  );
-});
-
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener("fetch", (event) => {
-  const req = event.request;
-
-  // Network-first for HTML, cache-first for others
-  if (req.mode === "navigate") {
-    event.respondWith(
-      fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(req, copy));
-        return res;
-      }).catch(() => caches.match("/parking/index.html"))
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(req).then((cached) => 
-      cached || fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(req, copy));
-        return res;
-      })
-    )
-  );
+const CACHE='parking-pwa-v2';
+self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+ await caches.delete('parking-pwa-v1');
+ await self.clients.claim();
+})()));
+self.addEventListener('fetch',e=>{
+ const r=e.request;
+ if(r.method!=='GET'||r.mode!=='navigate'||new URL(r.url).origin!==self.location.origin)return;
+ e.respondWith((async()=>{
+  const c=await caches.open(CACHE);
+  try{
+   const response=await fetch(r);
+   if(response.ok)await c.put(r,response.clone());
+   return response;
+  }catch{return (await c.match(r))||Response.error();}
+ })());
 });

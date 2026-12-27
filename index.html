@@ -1,815 +1,206 @@
-<!DOCTYPE html>
-<html lang="ko">
-<head>
-  <!-- PWA: Manifest -->
-  <link rel="manifest" href="/parking/manifest.json">
-
-  <!-- iOS: 홈화면 아이콘 -->
-  <link rel="apple-touch-icon" sizes="180x180" href="/parking/icons/apple-touch-icon-180.png">
-  <link rel="apple-touch-icon" sizes="167x167" href="/parking/icons/apple-touch-icon-167.png">
-  <link rel="apple-touch-icon" sizes="152x152" href="/parking/icons/apple-touch-icon-152.png">
-
-  <!-- iOS: standalone(앱처럼) -->
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="편백나무">
-
-  <!-- Theme color(안드로이드 상단바) -->
-  <meta name="theme-color" content="#3182ce">
-
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>편백나무 주차 관리 시스템</title>
-
-  <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-
-  <!-- ✅ 설치 버튼(홈화면에 추가) 동작 수정본 -->
-  <script>
-    let deferredPrompt = null;
-
-    const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
-    const isInStandaloneMode = () =>
-      (window.matchMedia('(display-mode: standalone)').matches) || (navigator.standalone === true);
-
-    function setupInstallUI() {
-      const installBtn = document.getElementById('installBtn');
-      const iosHelp = document.getElementById('iosHelp');
-      if (!installBtn || !iosHelp) return;
-
-      // iOS: 자동 설치팝업 없음 → 버튼 눌러 안내만
-      if (!isInStandaloneMode() && isIos()) {
-        installBtn.style.display = 'inline-block';
-        installBtn.onclick = () => { iosHelp.style.display = 'block'; };
-      }
-
-      // 공통 클릭 처리(안드/크롬은 설치팝업, iOS는 안내)
-      installBtn.addEventListener('click', async () => {
-        if (isInStandaloneMode()) return;
-
-        if (isIos()) {
-          iosHelp.style.display = 'block';
-          return;
-        }
-
-        if (!deferredPrompt) {
-          alert("설치가 가능한 브라우저(Chrome)에서 다시 시도해주세요.");
-          return;
-        }
-
-        deferredPrompt.prompt();
-        const { outcome } = await deferredPrompt.userChoice;
-        deferredPrompt = null;
-        if (outcome === 'accepted') installBtn.style.display = 'none';
-      });
-    }
-
-    // 크롬(안드/데스크탑) 설치 이벤트
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      deferredPrompt = e;
-
-      const showBtn = () => {
-        const installBtn = document.getElementById('installBtn');
-        if (!installBtn) return;
-        if (!isInStandaloneMode()) installBtn.style.display = 'inline-block';
-      };
-
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', showBtn, { once: true });
-      } else {
-        showBtn();
-      }
-    });
-
-    // DOM 준비 후 UI 연결 + 서비스워커 등록
-    document.addEventListener('DOMContentLoaded', () => {
-      setupInstallUI();
-
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/parking/sw.js').catch(console.error);
-      }
-    });
-  </script>
-
-  <style>
-    :root { --primary:#34495e; --accent:#3182ce; --danger:#e53e3e; --joint:#f8fafc; --warn:#f59e0b; --share:#22c55e; }
-    body { font-family:'Apple SD Gothic Neo', sans-serif; text-align:center; background:#f4f7f9; margin:0; padding:20px; color:#333; }
-    .container { max-width:1100px; margin:auto; background:white; padding:30px; border-radius:20px; box-shadow:0 10px 30px rgba(0,0,0,0.1); }
-    h1 { cursor:pointer; user-select:none; margin-bottom:5px; padding:10px; }
-
-    .admin-badge { display:none; color:#3182ce; font-size:14px; font-weight:bold; border:1px solid #3182ce; padding:2px 10px; border-radius:20px; margin:10px 0; }
-    .summary-box { display:none; background:#fff; border:3px solid var(--accent); padding:25px; border-radius:15px; margin:20px 0 40px 0; text-align:left; line-height:1.6; }
-
-    .dong-wrapper { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:30px; }
-    .dong-column { flex:1; min-width:300px; background:#fff; padding:15px; border-radius:12px; border:1px solid #e2e8f0; }
-    .dong-title { font-weight:bold; margin-bottom:10px; padding:8px; background:#f8fafc; border-radius:6px; border-bottom:2px solid var(--primary); }
-    .list-item { display:flex; align-items:center; justify-content:space-between; margin-bottom:5px; font-size:13px; padding:4px 10px; border-radius:4px; border:1px solid #f1f5f9; }
-
-    .map-section { margin:20px 0; padding:20px; background:#fdfdfd; border:1px solid #cbd5e0; border-radius:15px; }
-    .map-container { display:flex; flex-direction:column; gap:15px; align-items:center; }
-    .building-box { width:100%; border:2px solid var(--primary); border-radius:10px; padding:45px 15px 20px; position:relative; background:white; box-sizing:border-box; margin-bottom:20px; }
-    .joint-box { width:100%; border:1px dashed var(--accent); border-radius:10px; padding:25px 15px 15px; position:relative; background:var(--joint); box-sizing:border-box; margin-bottom:20px; }
-    .label { position:absolute; top:-13px; left:20px; padding:3px 15px; font-size:12px; border-radius:4px; font-weight:bold; background:var(--primary); color:white; }
-    .joint-label { background:var(--accent); }
-
-    .parking-row { display:flex; justify-content:center; gap:8px; margin:8px 0; flex-wrap:wrap; }
-
-    .slot { width:85px; height:110px; border:1px solid #dcdde1; border-radius:6px; position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center;
-      font-size:12px; background:#fff; white-space:pre-line; line-height:1.3; cursor:pointer; }
-    .slot-toggle { position:absolute; top:6px; left:6px; transform:scale(1.3); cursor:pointer; z-index:20; display:none; }
-
-    .slot.filled { background-color:#ebf8ff !important; border:2px solid var(--accent) !important; color:var(--primary) !important; font-weight:bold; }
-    .slot.is-unassigned { background-color:#f1f5f9 !important; border:2px dashed #cbd5e0 !important; color:#94a3b8 !important; }
-
-    .slot.manual-locked { outline:3px solid var(--warn); outline-offset:2px; }
-    .slot.share-on { outline:3px solid var(--share); outline-offset:2px; }
-
-    .type-pillar { width:40px; background:#95a5a6; color:white; border:none; cursor:default; }
-    .type-entrance { width:100px; background:#3182ce; color:white; border:none; font-weight:bold; font-size:11px; cursor:default; }
-    .type-disabled { background-color:#2b6cb0; color:white; border:none; font-weight:bold; }
-
-    #adminControls { display:none; margin:20px 0; padding:20px; background:#fef2f2; border-radius:10px; border:2px solid var(--danger); }
-    .btn { padding:12px 20px; border:none; border-radius:8px; cursor:pointer; font-weight:bold; font-size:15px; margin:5px; transition:0.2s; }
-    .draw-btn { background:var(--primary); color:white; }
-    .save-db-btn { background:#2f855a; color:white; }
-    .reset-db-btn { background:var(--danger); color:white; }
-    .save-img-btn { background:#718096; color:white; width:100%; margin-top:20px; }
-
-    .hint { font-size:12px; color:#64748b; margin-top:8px; text-align:left; }
-
-    /* 임시공유 달력 모달 */
-    #shareModal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:9999; }
-    #shareModal .card { max-width:360px; margin:10vh auto; background:#fff; border-radius:14px; padding:16px; box-shadow:0 12px 30px rgba(0,0,0,.2); text-align:left; }
-    #shareModal .title { font-weight:800; margin-bottom:10px; }
-    #shareTarget { font-size:13px; color:#475569; margin-bottom:12px; }
-    .field-label { display:block; font-size:12px; color:#64748b; margin-bottom:6px; }
-    .date-input { width:100%; padding:10px; border:1px solid #e2e8f0; border-radius:10px; margin-bottom:10px; }
-    .row { display:flex; gap:8px; align-items:center; font-size:13px; color:#334155; margin-bottom:12px; }
-    .modal-actions { display:flex; gap:8px; justify-content:flex-end; }
-    .m-btn { padding:10px 12px; border-radius:10px; font-weight:800; cursor:pointer; }
-    .m-btn.ghost { border:1px solid #e2e8f0; background:#fff; }
-    .m-btn.danger { border:none; background:var(--danger); color:#fff; }
-    .m-btn.primary { border:none; background:var(--accent); color:#fff; }
-
-    #shareModal *, #shareModal *::before, #shareModal *::after { box-sizing: border-box; }
-
-    /* ✅✅✅ [추가] 모바일에서만 지도 형태 유지 + 가로 스크롤 */
-    @media (max-width: 768px) {
-      .map-section { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-      .map-container { align-items: flex-start; }
-      #mainMap { min-width: 980px; }          /* PC 지도 기준 폭 */
-      .parking-row { flex-wrap: nowrap; }     /* 깨짐 방지 핵심 */
-    }
-  </style>
-</head>
-
-<body>
-  <div style="display:flex; justify-content:center; gap:10px; margin:10px 0 0;">
-    <button id="installBtn" class="btn" style="background:#3182ce; color:#fff; display:none;">
-      📌 홈화면에 추가
-    </button>
-  </div>
-
-  <!-- iOS 안내(아이폰은 자동 설치 팝업이 없음) -->
-  <div id="iosHelp" style="display:none; margin-top:10px; font-size:13px; color:#334155; background:#f1f5f9; border:1px solid #e2e8f0; padding:10px 12px; border-radius:12px; text-align:left;">
-    아이폰/아이패드에서는 자동 설치가 뜨지 않습니다.<br>
-    사파리 브라우저 하단 점3개 메뉴를 눌러서 나오는 메뉴에서<br>
-    <b>공유(⬆️)</b> 버튼 → <b>홈 화면에 추가</b>를 눌러주세요.
-  </div>
-
-  <div class="container">
-    <h1 onclick="handleAdminLogin()">편백나무 주차 구역 배정</h1>
-    <div id="adminBadge" class="admin-badge">관리자 모드 활성화</div>
-
-    <div id="unitWrapper" class="dong-wrapper">
-      <div class="dong-column"><div class="dong-title">A동 세대</div><div id="list-A"></div></div>
-      <div class="dong-column"><div class="dong-title">B동 세대</div><div id="list-B"></div></div>
-      <div class="dong-column"><div class="dong-title">C동 세대</div><div id="list-C"></div></div>
-    </div>
-
-    <div id="printArea">
-      <div id="summaryArea" class="summary-box"></div>
-      <div class="map-section">
-        <div class="map-container" id="mainMap"></div>
-
-        <div class="hint">
-          ✅ 아무나: <b>슬롯 클릭</b> → 임시공유 날짜(달력) 설정 (바로 서버 저장됨)<br>
-          🛠 관리자: <b>슬롯 클릭</b> → 수기표기(고정/메모) 입력<br>
-          🛠 관리자: <b>Alt + 슬롯 클릭</b> → 임시공유 날짜(달력) 설정<br>
-          🛠 관리자: 체크박스 토글 → 비지정(추첨 제외)
-        </div>
-      </div>
-    </div>
-
-    <div id="adminControls">
-      <p style="font-weight: bold; color: var(--danger); margin-bottom: 10px;">🛠️ 관리자 제어판</p>
-      <div style="display: flex; justify-content: center; flex-wrap: wrap;">
-        <button class="btn draw-btn" onclick="executeDraw()">🎲 규칙대로 추첨</button>
-        <button class="btn save-db-btn" onclick="saveToFirebase()">💾 서버에 결과 저장</button>
-        <button class="btn reset-db-btn" onclick="resetDatabase()">🧹 서버 데이터 초기화</button>
-        <button class="btn reset-db-btn" onclick="clearManualOverrides()">🧽 수기표기 초기화</button>
-      </div>
-      <button class="btn save-img-btn" onclick="saveAsImage()">📸 현재 결과 이미지로 저장</button>
-    </div>
-  </div>
-
-  <!-- 임시공유 날짜 선택 모달 -->
-  <div id="shareModal">
-    <div class="card">
-      <div class="title">임시공유 기간 설정</div>
-      <div id="shareTarget"></div>
-
-      <label class="field-label">시작일</label>
-      <input id="shareFrom" type="date" class="date-input">
-
-      <label class="field-label">종료일</label>
-      <input id="shareTo" type="date" class="date-input">
-
-      <label class="row">
-        <input id="shareOneDay" type="checkbox">
-        하루만(시작일 = 종료일)
-      </label>
-
-      <div class="modal-actions">
-        <button class="m-btn ghost" onclick="closeShareModal()">닫기</button>
-        <button class="m-btn danger" onclick="clearShareRange()">해제</button>
-        <button class="m-btn primary" onclick="saveShareRange()">저장</button>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    // ---------------------------
-    // Firebase 설정
-    // ---------------------------
-    const firebaseConfig = {
-      apiKey: "AIzaSyC0jloY1-k3bzz4HuPrmpL0wdtzHYMw-FE",
-      databaseURL: "https://parking-bd6fa-default-rtdb.asia-southeast1.firebasedatabase.app",
-      projectId: "parking-bd6fa"
-    };
-    firebase.initializeApp(firebaseConfig);
-    const db = firebase.database();
-
-    let isAdmin = false;
-    let clickCount = 0;
-
-    // 임시공유 모달 대상 슬롯
-    let shareSlotEl = null;
-
-    // ---------------------------
-    // 초기화
-    // ---------------------------
-    function init() {
-      createUnitList();
-      renderMap();
-      bindSlotClickHandlers();
-      loadFromFirebase();       // 관리자 결과(주차 배정) 로드
-      loadShareFromFirebase();  // ✅ 임시공유(누구나) 로드
-    }
-
-    // ---------------------------
-    // 세대 리스트 생성
-    // ---------------------------
-    function createUnitList() {
-      const skip = ['A동 201호', 'A동 202호', 'A동 401호', 'C동 202호', 'C동 502호'];
-      const fixed = ['B동 302호', 'C동 403호'];
-
-      ['A','B','C'].forEach(dong => {
-        const container = document.getElementById('list-' + dong);
-        container.innerHTML = "";
-
-        for (let f = 2; f <= 5; f++) {
-          let rooms = (dong === 'B' && f > 3) || (dong === 'C' && f === 5) ? 2 : 3;
-
-          for (let r = 1; r <= rooms; r++) {
-            let name = `${dong}동 ${f}0${r}호`;
-            let isChecked = !skip.includes(name) && !fixed.includes(name);
-
-            container.innerHTML += `
-              <div class="list-item">
-                <label>
-                  <input type="checkbox" class="chk-draw" ${isChecked ? 'checked' : ''} value="${name}" data-dong="${dong}" disabled>
-                  ${f}0${r}호
-                </label>
-              </div>`;
-          }
-        }
-      });
-    }
-
-    // ---------------------------
-    // 지도 렌더링
-    // ---------------------------
-    function renderMap() {
-      const map = document.getElementById('mainMap');
-
-      const makeRow = (layout, tag) => `<div class="parking-row">` + layout.map(t => {
-        if (t === 'P') return `<div class="slot type-pillar">기둥</div>`;
-        if (t === 'E') return `<div class="slot type-entrance">🚪<br>출입문</div>`;
-
-        // 장애인(특수) 슬롯: 저장/표시 가능, 추첨 대상 아님
-        if (t === 'D') {
-          return `
-            <div class="slot type-disabled"
-                 data-role="special"
-                 data-save="1"
-                 data-tag="${tag}">
-              <strong class="slot-text">♿\n장애인</strong>
-            </div>`;
-        }
-
-        // 일반 주차 슬롯: 추첨 대상 + 비지정 토글 + 저장 가능
-        return `
-          <div class="slot"
-               data-role="parking"
-               data-save="1"
-               data-tag="${tag}">
-            <input type="checkbox" class="slot-toggle" checked onchange="updateStyle(this)">
-            <strong class="slot-text">${tag}</strong>
-          </div>`;
-      }).join('') + `</div>`;
-
-      map.innerHTML = `
-        <div class="building-box">
-          <div class="label">A동 필로티</div>
-          ${makeRow(['S','S','P','S','E','S','P','S'], 'A')}
-          ${makeRow(['S','S','P','S','P','D'], 'A')}
-        </div>
-
-        <div class="joint-box">
-          <div class="label joint-label">A-B 공동</div>
-          ${makeRow(['D','S'], 'AB')}
-          ${makeRow(['S','S'], 'AB')}
-        </div>
-
-        <div class="building-box">
-          <div class="label">B동 필로티</div>
-          ${makeRow(['S','S','E','S','S'], 'B')}
-          ${makeRow(['S','S','P','S','P','S','S'], 'B')}
-        </div>
-
-        <div class="joint-box">
-          <div class="label joint-label">B-C 공동</div>
-          ${makeRow(['S','S'], 'BC')}
-          ${makeRow(['S','S'], 'BC')}
-        </div>
-
-        <div class="building-box">
-          <div class="label">C동 필로티</div>
-          ${makeRow(['S','S','E','S','S'], 'C')}
-          ${makeRow(['D','S','P','S','S'], 'C')}
-        </div>
-      `;
-    }
-
-    // ---------------------------
-    // 관리자 로그인
-    // ---------------------------
-    function handleAdminLogin() {
-      if (++clickCount >= 5) {
-        if (prompt("비밀번호") === "1234") {
-          isAdmin = true;
-          document.getElementById('adminControls').style.display = 'block';
-          document.getElementById('adminBadge').style.display = 'inline-block';
-          document.getElementById('unitWrapper').style.display = 'flex';
-          document.querySelectorAll('.chk-draw').forEach(el => el.disabled = false);
-          document.querySelectorAll('.slot-toggle').forEach(el => el.style.display = 'block');
-        }
-        clickCount = 0;
-      }
-    }
-
-    // ---------------------------
-    // 슬롯 클릭 핸들러 바인딩
-    //  - 일반 사용자: 클릭 → 임시공유(달력)
-    //  - 관리자: 클릭 → 수기표기 / Alt+클릭 → 임시공유(달력)
-    // ---------------------------
-    function bindSlotClickHandlers() {
-      const slots = Array.from(document.querySelectorAll('.slot[data-save="1"]'));
-      // ✅ 슬롯 고유키: DOM 순서 기반 index
-      slots.forEach((slot, idx) => { slot.dataset.sid = String(idx); });
-
-      slots.forEach(slot => {
-        slot.addEventListener('click', (e) => {
-          if (e.target && e.target.classList.contains('slot-toggle')) return;
-
-          // ✅ 관리자 모드: 기본은 수기표기
-          if (isAdmin) {
-            if (e.altKey) openShareModal(slot);
-            else openManualPrompt(slot);
-            return;
-          }
-
-          // ✅ 일반 사용자: 임시공유 모달
-          openShareModal(slot);
-        });
-      });
-    }
-
-    // ---------------------------
-    // (관리자) 수기표기 입력
-    // ---------------------------
-    function openManualPrompt(slot) {
-      const textEl = slot.querySelector('.slot-text');
-      if (!textEl) return;
-
-      const current = (slot.dataset.manualText ?? textEl.innerText).replace(/\n/g, ' ');
-      const input = prompt(
-        "표기할 내용을 입력하세요.\n예) C동 403호 / 자처사용(OO님)\n\n빈칸으로 두면 '수기표기 해제'",
-        current
-      );
-      if (input === null) return;
-
-      const trimmed = input.trim();
-      if (trimmed === "") {
-        delete slot.dataset.manualText;
-        slot.classList.remove('manual-locked');
-
-        let base;
-        if (slot.dataset.role === 'parking') {
-          if (slot.classList.contains('is-unassigned')) base = "비지정";
-          else base = slot.dataset.tag;
-        } else {
-          base = "♿\n장애인";
-        }
-        slot.querySelector('.slot-text').innerText = baseWithShareText(slot, base);
-        return;
-      }
-
-      slot.dataset.manualText = trimmed;
-      slot.classList.add('manual-locked');
-      slot.classList.add('filled');
-
-      const base = trimmed.replace('동 ', '동\n');
-      slot.querySelector('.slot-text').innerText = baseWithShareText(slot, base);
-    }
-
-    function clearManualOverrides() {
-      if (!isAdmin) { alert("관리자 권한이 없습니다."); return; }
-      if (!confirm("모든 칸의 '수기표기'만 초기화할까요?\n(추첨 결과/비지정/임시공유는 유지됩니다)")) return;
-
-      document.querySelectorAll('.slot[data-save="1"]').forEach(slot => {
-        if (!slot.dataset.manualText) return;
-        delete slot.dataset.manualText;
-        slot.classList.remove('manual-locked');
-
-        const textEl = slot.querySelector('.slot-text');
-        if (!textEl) return;
-
-        let base;
-        if (slot.dataset.role === "parking") {
-          base = slot.classList.contains('is-unassigned') ? "비지정" : slot.dataset.tag;
-        } else {
-          base = "♿\n장애인";
-        }
-        textEl.innerText = baseWithShareText(slot, base);
-      });
-
-      alert("수기표기가 초기화되었습니다.\n원하시면 '서버에 결과 저장'을 눌러 반영하세요.");
-    }
-
-    // ---------------------------
-    // 추첨 로직
-    // ---------------------------
-    function executeDraw() {
-      const getApps = (dong) => Array.from(document.querySelectorAll(`.chk-draw[data-dong="${dong}"]:checked`))
-        .map(e => e.value).sort(() => Math.random() - 0.5);
-
-      let appsA = getApps('A');
-      let appsB = getApps('B');
-      let appsC = getApps('C');
-
-      const getSlots = (tag) => Array.from(document.querySelectorAll(`.slot[data-role="parking"][data-tag="${tag}"]`))
-        .filter(s => !s.classList.contains('is-unassigned'));
-
-      let slotsA  = getSlots('A');
-      let slotsB  = getSlots('B');
-      let slotsC  = getSlots('C');
-      let slotsAB = getSlots('AB');
-      let slotsBC = getSlots('BC');
-
-      document.querySelectorAll('.slot[data-role="parking"]').forEach(s => {
-        const locked = (s.dataset.manualText && s.dataset.manualText.trim() !== "");
-        if (locked) { s.classList.add('filled'); applyShareBadge(s); return; }
-
-        const textEl = s.querySelector('.slot-text');
-        if (!textEl) return;
-        s.classList.remove('filled');
-
-        const base = s.classList.contains('is-unassigned') ? "비지정" : s.dataset.tag;
-        textEl.innerText = baseWithShareText(s, base);
-      });
-
-      let losers = [];
-
-      const fillDirect = (apps, slots) => {
-        while (apps.length > 0 && slots.length > 0) {
-          let s = slots.shift();
-          while (s && s.dataset.manualText && s.dataset.manualText.trim() !== "") s = slots.shift();
-          if (!s) break;
-
-          let p = apps.shift();
-          const textEl = s.querySelector('.slot-text');
-          if (!textEl) continue;
-
-          const base = p.replace('동 ', '동\n');
-          textEl.innerText = baseWithShareText(s, base);
-          s.classList.add('filled');
-        }
-      };
-
-      fillDirect(appsA, slotsA);
-      fillDirect(appsB, slotsB);
-      fillDirect(appsC, slotsC);
-
-      fillDirect(appsA, slotsAB);
-      fillDirect(appsB, slotsAB);
-
-      fillDirect(appsC, slotsBC);
-      fillDirect(appsB, slotsBC);
-
-      losers = [...appsA, ...appsB, ...appsC];
-
-      const sArea = document.getElementById('summaryArea');
-      sArea.style.display = 'block';
-      sArea.innerHTML =
-        `<h3>📊 구역별 추첨 결과</h3>` +
-        `<p>• 당첨/표기 칸 수: ${document.querySelectorAll('.slot.filled').length} 칸</p>` +
-        (losers.length ? `<div style="color:red; font-weight:bold; margin-top:10px;">⚠️ 대기 순번: ${losers.join(', ')}</div>` : "");
-    }
-
-    function updateStyle(c) {
-      const s = c.closest('.slot');
-      if (!s) return;
-
-      const textEl = s.querySelector('.slot-text');
-      if (!textEl) return;
-
-      if (c.checked) {
-        s.classList.remove('is-unassigned');
-        if (s.dataset.manualText && s.dataset.manualText.trim() !== "") {
-          const base = s.dataset.manualText.replace('동 ', '동\n');
-          textEl.innerText = baseWithShareText(s, base);
-        } else {
-          textEl.innerText = baseWithShareText(s, s.dataset.tag);
-        }
-      } else {
-        s.classList.add('is-unassigned');
-        if (s.dataset.manualText && s.dataset.manualText.trim() !== "") {
-          const base = s.dataset.manualText.replace('동 ', '동\n');
-          textEl.innerText = baseWithShareText(s, base);
-        } else {
-          textEl.innerText = baseWithShareText(s, "비지정");
-        }
-      }
-    }
-
-    // ---------------------------
-    // 서버 저장 / 초기화 / 로드 (관리자 결과)
-    // ---------------------------
-    function saveToFirebase() {
-      if (!isAdmin) { alert("관리자 권한이 없습니다."); return; }
-      if (!confirm("이 결과를 서버에 저장하시겠습니까?")) return;
-
-      const slotsData = Array.from(document.querySelectorAll('.slot[data-save="1"]')).map(s => ({
-        text: s.querySelector('.slot-text') ? s.querySelector('.slot-text').innerText : "",
-        filled: s.classList.contains('filled'),
-        un: s.classList.contains('is-unassigned'),
-        tag: s.dataset.tag,
-        role: s.dataset.role || "",
-        manualText: s.dataset.manualText || ""
-      }));
-
-      db.ref('parking_result').set({
-        slots: slotsData,
-        report: document.getElementById('summaryArea').innerHTML
-      })
-      .then(() => alert("서버 저장 완료!"))
-      .catch((error) => alert("저장 실패: " + error.message));
-    }
-
-    function resetDatabase() {
-      if (!isAdmin) { alert("관리자 권한이 없습니다."); return; }
-      if (!confirm("정말로 모든 데이터를 초기화하시겠습니까?")) return;
-
-      Promise.all([
-        db.ref('parking_result').remove(),
-        db.ref('parking_share').remove()
-      ]).then(() => {
-        alert("초기화되었습니다.");
-        location.reload();
-      }).catch((error) => alert("초기화 실패: " + error.message));
-    }
-
-    function loadFromFirebase() {
-      db.ref('parking_result').on('value', s => {
-        const d = s.val();
-        const slots = document.querySelectorAll('.slot[data-save="1"]');
-
-        if (d && d.slots) {
-          d.slots.forEach((item, i) => {
-            const slot = slots[i];
-            if (!slot) return;
-
-            const textEl = slot.querySelector('.slot-text');
-
-            if (item.filled) slot.classList.add('filled'); else slot.classList.remove('filled');
-            if (item.un) slot.classList.add('is-unassigned'); else slot.classList.remove('is-unassigned');
-
-            if (item.manualText && item.manualText.trim() !== "") {
-              slot.dataset.manualText = item.manualText;
-              slot.classList.add('manual-locked');
-              slot.classList.add('filled');
-
-              const base = item.manualText.replace('동 ', '동\n');
-              if (textEl) textEl.innerText = baseWithShareText(slot, base);
-            } else {
-              delete slot.dataset.manualText;
-              slot.classList.remove('manual-locked');
-
-              if (textEl) {
-                const base = (item.text || "").replace(/\n?🟢 임시공유.*$/m, "").trim();
-                const fallback = base || (slot.dataset.role === "special" ? "♿\n장애인" : (slot.classList.contains('is-unassigned') ? "비지정" : slot.dataset.tag));
-                textEl.innerText = baseWithShareText(slot, fallback);
-              }
-            }
-          });
-
-          if (d.report) {
-            document.getElementById('summaryArea').innerHTML = d.report;
-            document.getElementById('summaryArea').style.display = 'block';
-          }
-
-          if (!isAdmin) document.getElementById('unitWrapper').style.display = 'none';
-        }
-      });
-    }
-
-    // ---------------------------
-    // ✅ 임시공유: parking_share에 즉시 저장/로드
-    // ---------------------------
-    function loadShareFromFirebase() {
-      db.ref('parking_share').on('value', snap => {
-        const all = snap.val() || {};
-        const slots = Array.from(document.querySelectorAll('.slot[data-save="1"]'));
-        slots.forEach(slot => {
-          const sid = slot.dataset.sid;
-          const item = all[sid];
-
-          if (item && item.from && item.to) {
-            slot.dataset.shareFrom = item.from;
-            slot.dataset.shareTo = item.to;
-          } else {
-            delete slot.dataset.shareFrom;
-            delete slot.dataset.shareTo;
-          }
-          applyShareBadge(slot);
-        });
-      });
-    }
-
-    function saveShareToFirebase(slot) {
-      const sid = slot.dataset.sid;
-      const from = slot.dataset.shareFrom || "";
-      const to = slot.dataset.shareTo || "";
-
-      if (!from || !to) {
-        return db.ref(`parking_share/${sid}`).remove();
-      }
-      return db.ref(`parking_share/${sid}`).set({
-        from, to,
-        updatedAt: Date.now()
-      });
-    }
-
-    // ---------------------------
-    // 이미지 저장
-    // ---------------------------
-    function saveAsImage() {
-      html2canvas(document.getElementById('printArea'), { scale: 2 }).then(canvas => {
-        const a = document.createElement('a');
-        a.download = 'parking_map.png';
-        a.href = canvas.toDataURL();
-        a.click();
-      });
-    }
-
-    // ---------------------------
-    // 임시공유 모달 + 표시
-    // ---------------------------
-    function fmtMD(ymd) {
-      if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return "";
-      const [, m, d] = ymd.split("-");
-      return `${parseInt(m,10)}/${parseInt(d,10)}`;
-    }
-
-    function openShareModal(slot) {
-      shareSlotEl = slot;
-
-      const textEl = slot.querySelector('.slot-text');
-      const base = (textEl ? textEl.innerText.replace(/\n/g, ' ') : (slot.dataset.tag || "")).trim();
-      document.getElementById('shareTarget').innerText = `대상 칸: ${base || (slot.dataset.tag || "")}`;
-
-      const from = slot.dataset.shareFrom || "";
-      const to = slot.dataset.shareTo || "";
-      document.getElementById('shareFrom').value = from;
-      document.getElementById('shareTo').value = to;
-      document.getElementById('shareOneDay').checked = (from && to && from === to);
-
-      document.getElementById('shareModal').style.display = 'block';
-    }
-
-    function closeShareModal() {
-      document.getElementById('shareModal').style.display = 'none';
-      shareSlotEl = null;
-    }
-
-    document.addEventListener('change', (e) => {
-      if (e.target && e.target.id === 'shareOneDay') {
-        const fromEl = document.getElementById('shareFrom');
-        const toEl = document.getElementById('shareTo');
-        if (e.target.checked && fromEl.value) toEl.value = fromEl.value;
-      }
-      if (e.target && e.target.id === 'shareFrom') {
-        const oneDay = document.getElementById('shareOneDay');
-        const toEl = document.getElementById('shareTo');
-        if (oneDay.checked && e.target.value) toEl.value = e.target.value;
-      }
-    });
-
-    function saveShareRange() {
-      if (!shareSlotEl) return;
-
-      const from = document.getElementById('shareFrom').value;
-      const to = document.getElementById('shareTo').value;
-
-      if (!from || !to) { alert("시작일과 종료일을 모두 선택해주세요."); return; }
-      if (to < from) { alert("종료일은 시작일보다 빠를 수 없습니다."); return; }
-
-      shareSlotEl.dataset.shareFrom = from;
-      shareSlotEl.dataset.shareTo = to;
-
-      applyShareBadge(shareSlotEl);
-
-      saveShareToFirebase(shareSlotEl)
-        .then(() => closeShareModal())
-        .catch(err => alert("임시공유 저장 실패: " + err.message));
-    }
-
-    function clearShareRange() {
-      if (!shareSlotEl) return;
-
-      delete shareSlotEl.dataset.shareFrom;
-      delete shareSlotEl.dataset.shareTo;
-
-      applyShareBadge(shareSlotEl);
-
-      saveShareToFirebase(shareSlotEl)
-        .then(() => closeShareModal())
-        .catch(err => alert("임시공유 해제 실패: " + err.message));
-    }
-
-    function applyShareBadge(slot) {
-      const from = slot.dataset.shareFrom || "";
-      const to = slot.dataset.shareTo || "";
-
-      if (from && to) slot.classList.add('share-on');
-      else slot.classList.remove('share-on');
-
-      const textEl = slot.querySelector('.slot-text');
-      if (!textEl) return;
-
-      let base = "";
-      if (slot.dataset.manualText && slot.dataset.manualText.trim() !== "") {
-        base = slot.dataset.manualText.replace('동 ', '동\n');
-      } else {
-        base = textEl.innerText.replace(/\n?🟢 임시공유.*$/m, "").trim();
-        if (!base) {
-          if (slot.dataset.role === "special") base = "♿\n장애인";
-          else if (slot.classList.contains('is-unassigned')) base = "비지정";
-          else base = slot.dataset.tag;
-        }
-      }
-
-      textEl.innerText = baseWithShareText(slot, base);
-    }
-
-    function baseWithShareText(slot, baseText) {
-      const from = slot.dataset.shareFrom || "";
-      const to = slot.dataset.shareTo || "";
-
-      let clean = (baseText || "").toString().replace(/\n?🟢 임시공유.*$/m, "").trim();
-
-      if (from && to) {
-        const range = (from === to) ? `${fmtMD(from)} 하루` : `${fmtMD(from)}~${fmtMD(to)}`;
-        return `${clean}\n🟢 임시공유(${range})`;
-      }
-      return clean;
-    }
-
-    init();
-  </script>
-</body>
-</html>
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="./manifest.json"><title>편백나무 주차 배정</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3f6;color:#182d3d;font:16px/1.5 system-ui,sans-serif}
+header{background:#15354b;color:white;padding:32px 18px}header div,main{max-width:950px;margin:auto}header small{color:#a9d7e8;font-weight:700}h1{margin:3px 0;font-size:clamp(26px,6vw,38px)}header p{margin:4px 0;color:#deebf2}
+main{padding:16px}section,details{border:1px solid #d0dde4;background:white;border-radius:14px;margin-bottom:14px;padding:14px}
+h2{font-size:18px;margin:0 0 10px}p{margin:6px 0}button,input,select{font:inherit}button,input[type=search],input[type=password],input[type=text]{border:1px solid #a9bdc9;border-radius:8px;padding:9px 12px;min-height:44px}button{cursor:pointer;background:#fff;color:#19394f;font-weight:650}button.primary{background:#176486;color:white;border-color:#176486}button:disabled{opacity:.5;cursor:default}
+.controls,nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center}input[type=search]{width:min(100%,280px)}
+nav a{padding:7px 10px;border-radius:8px;background:#e1edf4;color:#183d55;text-decoration:none;font-weight:650;font-size:14px}
+.zone{scroll-margin-top:10px}.joint{background:#f4faff;border-style:dashed}.scroll{overflow-x:auto;padding:6px 4px 10px}
+.geometry{width:max-content;min-width:100%;display:grid;gap:7px}.row{display:flex;justify-content:center;gap:7px;flex-wrap:nowrap}
+.cell{width:clamp(66px,12vw,105px);height:clamp(78px,14vw,124px);flex:none;display:grid;place-content:center;text-align:center;border:2px solid #3686b1;border-radius:8px;background:#e8f6fc;color:#173d56;white-space:pre-line;overflow-wrap:anywhere;padding:3px;font-size:clamp(12px,2.4vw,16px);line-height:1.25;font-weight:700}
+.P{width:clamp(31px,5.4vw,48px);background:#617779;border-color:#617779;color:white}.E{width:clamp(72px,13vw,118px);background:#226a9b;border-color:#226a9b;color:white}.D{background:#e9e9ff;border-color:#7576ad}.closed{background:#eff2f4;border-color:#a4b4c4;border-style:dashed;color:#4d6170}.locked{outline:2px solid #d68700;outline-offset:1px}.match{outline:3px solid #9a3412;outline-offset:1px;border:3px solid #9a3412;background:#ffcb45;color:#451a03}.matchResult{background:#fff0bd;border-left:4px solid #9a3412;padding:8px 12px;color:#451a03;font-weight:750}
+.muted{color:#4e6879;font-size:14px}.adminUnits{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:10px 0}.adminUnits label{display:block;padding:4px;font-size:14px}summary{cursor:pointer;font-weight:750}.draft{color:#814c00;font-weight:700}dialog{border:1px solid #a9bdc9;border-radius:14px;width:min(90vw,400px)}dialog label{display:block;margin:12px 0}dialog input[type=text]{width:100%}footer{padding:12px 0} [hidden]{display:none!important}
+</style>
+<header><div><small>편백나무 · 입주민 안내</small><h1>주차 배정 결과</h1><p>확정된 배정과 실제 주차 위치를 확인하세요.</p></div></header>
+<main>
+<section id="waiting" hidden><h2>대기 순번</h2><p id="waitList"></p><p class="muted">추첨에서 배정받지 못한 세대는 대기 순번대로 남은 비지정 칸 중 한 곳을 선택합니다.</p></section>
+<section><h2>내 주차 자리 찾기</h2><label for="search" class="muted">동·호수 또는 호수를 입력하세요</label><div><input id="search" type="search" placeholder="예: A301, A동 301호, 301"></div><p id="found" aria-live="polite"></p><p id="status" class="muted" aria-live="polite">결과를 불러오는 중입니다.</p></section>
+<details id="admin"><summary>관리자</summary><form id="login" class="controls"><input id="key" type="password" aria-label="관리자 키" placeholder="관리자 키" required><button>로그인</button></form>
+<div id="panel" hidden><p class="draft">작업 중인 배정은 확정 후 공개됩니다.</p><p class="muted">참여 세대를 선택하세요. 지도에서 주차칸을 눌러 수기 지정이나 비지정으로 바꿀 수 있습니다. 비지정 칸과 장애인 전용 칸은 추첨에서 제외됩니다.</p><div id="units" class="adminUnits"></div>
+<div class="controls"><button id="draw">추첨하기</button><button id="publish" class="primary">확정 및 공개</button><button id="reset">새 추첨 준비</button><button id="fixedSave">고정세대 저장</button><button id="fixedReset">고정세대 초기화</button><button id="exit">관리자 종료</button></div></div><p id="adminMessage" role="status"></p></details><p id="sessionStatus" class="muted" role="status"></p>
+<section><h2>전체 주차 지도</h2><nav id="links"></nav><p class="muted">휴대폰에서는 구역을 좌우로 밀어 전체를 볼 수 있습니다. 칸의 위치는 실제 지도와 같습니다.</p></section>
+<div id="map"></div>
+<footer class="muted">편백나무 주차 안내</footer>
+</main>
+<dialog id="editor"><form id="editForm"><h2 id="editTitle"></h2><label>수기 지정 <input id="slotLabel" type="text" maxlength="40" placeholder="예: B-302"></label><label><input id="slotOpen" type="checkbox"> 추첨에 포함하는 칸</label><div class="controls"><button class="primary">적용</button><button type="button" id="cancelEdit">취소</button></div></form></dialog>
+<script>
+const layout={"A":["SSPSESPS","SSPSPD"],"AB":["DS","SS"],"B":["SSESS","SSPSPSS"],"BC":["SS","SS"],"C":["SSESS","DSPSS"]}, zones={"A":"A동 필로티","AB":"A-B 공동","B":"B동 필로티","BC":"B-C 공동","C":"C동 필로티"}, cells=[{"zone":"A","type":"S","id":"A-1-1"},{"zone":"A","type":"S","id":"A-1-2"},{"zone":"A","type":"P","id":"A-1-3"},{"zone":"A","type":"S","id":"A-1-4"},{"zone":"A","type":"E","id":"A-1-5"},{"zone":"A","type":"S","id":"A-1-6"},{"zone":"A","type":"P","id":"A-1-7"},{"zone":"A","type":"S","id":"A-1-8"},{"zone":"A","type":"S","id":"A-2-1"},{"zone":"A","type":"S","id":"A-2-2"},{"zone":"A","type":"P","id":"A-2-3"},{"zone":"A","type":"S","id":"A-2-4"},{"zone":"A","type":"P","id":"A-2-5"},{"zone":"A","type":"D","id":"A-2-6"},{"zone":"AB","type":"D","id":"AB-1-1"},{"zone":"AB","type":"S","id":"AB-1-2"},{"zone":"AB","type":"S","id":"AB-2-1"},{"zone":"AB","type":"S","id":"AB-2-2"},{"zone":"B","type":"S","id":"B-1-1"},{"zone":"B","type":"S","id":"B-1-2"},{"zone":"B","type":"E","id":"B-1-3"},{"zone":"B","type":"S","id":"B-1-4"},{"zone":"B","type":"S","id":"B-1-5"},{"zone":"B","type":"S","id":"B-2-1"},{"zone":"B","type":"S","id":"B-2-2"},{"zone":"B","type":"P","id":"B-2-3"},{"zone":"B","type":"S","id":"B-2-4"},{"zone":"B","type":"P","id":"B-2-5"},{"zone":"B","type":"S","id":"B-2-6"},{"zone":"B","type":"S","id":"B-2-7"},{"zone":"BC","type":"S","id":"BC-1-1"},{"zone":"BC","type":"S","id":"BC-1-2"},{"zone":"BC","type":"S","id":"BC-2-1"},{"zone":"BC","type":"S","id":"BC-2-2"},{"zone":"C","type":"S","id":"C-1-1"},{"zone":"C","type":"S","id":"C-1-2"},{"zone":"C","type":"E","id":"C-1-3"},{"zone":"C","type":"S","id":"C-1-4"},{"zone":"C","type":"S","id":"C-1-5"},{"zone":"C","type":"D","id":"C-2-1"},{"zone":"C","type":"S","id":"C-2-2"},{"zone":"C","type":"P","id":"C-2-3"},{"zone":"C","type":"S","id":"C-2-4"},{"zone":"C","type":"S","id":"C-2-5"}], spaces=[{"zone":"A","type":"S","id":"A-1-1"},{"zone":"A","type":"S","id":"A-1-2"},{"zone":"A","type":"S","id":"A-1-4"},{"zone":"A","type":"S","id":"A-1-6"},{"zone":"A","type":"S","id":"A-1-8"},{"zone":"A","type":"S","id":"A-2-1"},{"zone":"A","type":"S","id":"A-2-2"},{"zone":"A","type":"S","id":"A-2-4"},{"zone":"A","type":"D","id":"A-2-6"},{"zone":"AB","type":"D","id":"AB-1-1"},{"zone":"AB","type":"S","id":"AB-1-2"},{"zone":"AB","type":"S","id":"AB-2-1"},{"zone":"AB","type":"S","id":"AB-2-2"},{"zone":"B","type":"S","id":"B-1-1"},{"zone":"B","type":"S","id":"B-1-2"},{"zone":"B","type":"S","id":"B-1-4"},{"zone":"B","type":"S","id":"B-1-5"},{"zone":"B","type":"S","id":"B-2-1"},{"zone":"B","type":"S","id":"B-2-2"},{"zone":"B","type":"S","id":"B-2-4"},{"zone":"B","type":"S","id":"B-2-6"},{"zone":"B","type":"S","id":"B-2-7"},{"zone":"BC","type":"S","id":"BC-1-1"},{"zone":"BC","type":"S","id":"BC-1-2"},{"zone":"BC","type":"S","id":"BC-2-1"},{"zone":"BC","type":"S","id":"BC-2-2"},{"zone":"C","type":"S","id":"C-1-1"},{"zone":"C","type":"S","id":"C-1-2"},{"zone":"C","type":"S","id":"C-1-4"},{"zone":"C","type":"S","id":"C-1-5"},{"zone":"C","type":"D","id":"C-2-1"},{"zone":"C","type":"S","id":"C-2-2"},{"zone":"C","type":"S","id":"C-2-4"},{"zone":"C","type":"S","id":"C-2-5"}], units=["A동 201호","A동 202호","A동 203호","A동 301호","A동 302호","A동 303호","A동 401호","A동 402호","A동 403호","A동 501호","A동 502호","A동 503호","B동 201호","B동 202호","B동 203호","B동 301호","B동 302호","B동 303호","B동 401호","B동 402호","B동 501호","B동 502호","C동 201호","C동 202호","C동 203호","C동 301호","C동 302호","C동 303호","C동 401호","C동 402호","C동 403호","C동 501호","C동 502호"];
+const defaultOpen=id => !['A-1-4','A-2-4','AB-2-1','B-1-2','B-2-4','BC-1-2','BC-2-1'].includes(id);
+const $=id=>document.getElementById(id);
+let published=null,draft=null,key='',editId='',saving=false,initialDraft='';
+const empty=()=>({slots:Object.fromEntries(spaces.map(c=>[c.id,{open:c.type==='S'&&defaultOpen(c.id),label:'',lock:false}])),wait:[]});
+const slotElements=new Map();
+const normalize=s=>s.replace(/[\s-]|동|호/g,'').toLowerCase();
+const formatUnit=s=>s.replace(/^([ABC])(?:동\s*|-)?([0-9]{3})호?$/i,(_,dong,room)=>dong.toUpperCase()+'-'+room);
+const unitControls=new Map();
+function syncFixed(){
+ const fixed=new Set(Object.values(draft?.slots??{}).filter(s=>s.lock).map(s=>normalize(s.label)));
+ for(const [unit,control] of unitControls){
+  const locked=fixed.has(normalize(unit));
+  control.box.disabled=locked;
+  control.box.checked=!locked&&control.selected;
+  control.badge.hidden=!locked;
+ }
+}
+for(const [zone,rows] of Object.entries(layout)){
+ const id='zone-'+zone;
+ const link=document.createElement('a');link.href='#'+id;link.textContent=zones[zone];$('links').append(link);
+ const section=document.createElement('section');section.id=id;section.className='zone'+(zone.length>1?' joint':'');
+ const title=document.createElement('h2');title.textContent=zones[zone];section.append(title);
+ const scroll=document.createElement('div');scroll.className='scroll';scroll.tabIndex=0;scroll.setAttribute('aria-label',zones[zone]+' 지도');
+ const geometry=document.createElement('div');geometry.className='geometry';scroll.append(geometry);section.append(scroll);$('map').append(section);
+ rows.forEach((_,r)=>{
+  const row=document.createElement('div');row.className='row';geometry.append(row);
+  cells.filter(c=>c.zone===zone&&c.id.startsWith(zone+'-'+(r+1)+'-')).forEach(c=>{
+   const place=document.createElement('div');row.append(place);slotElements.set(c.id,place);
+  });
+ });
+}
+function render(){
+ syncFixed();
+ const state=draft||published||empty(), query=normalize($('search').value), hits=[];
+ for(const c of cells){
+  const place=slotElements.get(c.id), s=state.slots[c.id];
+  const el=document.createElement(draft&&s?'button':'div');
+  const match=query&&s?.label&&normalize(s.label).includes(query);
+  el.className='cell '+c.type+(s&&!s.open&&c.type==='S'?' closed':'')+(s?.lock?' locked':'')+(match?' match':'');
+  const label=s?.label&&formatUnit(s.label);
+  el.textContent=c.type==='P'?'기둥':c.type==='E'?'출입문':c.type==='D'?'♿\n'+(label||'장애인'):label?(s.open?label:label+'\n비지정'):(s.open?'미배정':'비지정');
+  if(match) hits.push(formatUnit(s.label)+' · '+zones[c.zone]+' '+c.id.split('-')[1]+'열 '+c.id.split('-')[2]+'번째 위치');
+  if(draft&&s){el.type='button';el.onclick=()=>edit(c);el.setAttribute('aria-label',zones[c.zone]+' '+el.textContent+' 편집');}
+  place.replaceChildren(el);
+ }
+ const waiting=state.wait.filter(u=>query&&normalize(u).includes(query)).map(u=>formatUnit(u)+' · 대기 '+(state.wait.indexOf(u)+1)+'번');
+ $('found').classList.toggle('matchResult',hits.length+waiting.length>0);
+ $('found').textContent=query?[...hits,...waiting].join(' / ')||(draft||published?'해당 호수의 배정 결과가 없습니다.':''):'';
+ $('waiting').hidden=!state.wait.length;$('waitList').textContent=state.wait.map((v,i)=>(i+1)+'. '+formatUnit(v)).join(' · ');
+}
+function status(){ $('status').textContent=published?'최종 확정 '+new Date(published.updated).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'아직 공개된 배정 결과가 없습니다.'; }
+let reading=false;
+async function read(){
+ if(reading||draft||document.hidden)return;reading=true;
+ try{const r=await fetch('https://pbpark.futurejive2.chatgpt.site/api/result',{cache:'no-store'});if(!r.ok)throw Error();const next=await r.json();if(draft)return;const changed=next?.updated!==published?.updated;published=next;status();if(changed)render();}
+ catch{if(!draft)$('status').textContent='연결 중단 · 자동 재시도 중입니다.';}finally{reading=false;}
+}
+for(const dong of ['A','B','C']){
+ const group=document.createElement('div');const name=document.createElement('strong');name.textContent=dong+'동';group.append(name);
+ for(const unit of units.filter(u=>u.startsWith(dong))){
+  const label=document.createElement('label'), box=document.createElement('input');box.type='checkbox';box.value=unit;const badge=document.createElement('small');badge.textContent=' 고정세대';badge.className='draft';
+  const control={box,badge,selected:true};unitControls.set(unit,control);
+  box.onchange=()=>{control.selected=box.checked;};label.append(box,' '+unit.split(' ')[1],badge);group.append(label);
+ }
+ $('units').append(group);
+}
+function edit(c){
+ if(saving)return;
+ editId=c.id;const s=draft.slots[c.id];$('editTitle').textContent=zones[c.zone]+' · 칸 설정';
+ $('slotLabel').value=s.lock?s.label:'';$('slotOpen').disabled=c.type==='D'||!defaultOpen(c.id);$('slotOpen').checked=s.open;$('editor').showModal();
+}
+$('editForm').onsubmit=e=>{
+ e.preventDefault();const label=formatUnit($('slotLabel').value.trim());draft.slots[editId]={label,lock:!!label,open:$('slotOpen').checked};
+ if(label){
+  const unit=normalize(label);
+  draft.wait=draft.wait.filter(u=>normalize(u)!==unit);
+  for(const slot of Object.values(draft.slots))if(!slot.lock&&normalize(slot.label)===unit)slot.label='';
+ }$('editor').close();render();
+};
+$('cancelEdit').onclick=()=>$('editor').close();
+$('search').oninput=render;
+$('login').onsubmit=async e=>{
+ e.preventDefault();const entered=$('key').value.trim();$('adminMessage').textContent='관리자 권한을 확인하는 중입니다.';
+ try{
+  const r=await fetch('https://pbpark.futurejive2.chatgpt.site/api/admin',{method:'POST',headers:{authorization:'Bearer '+entered}});
+  if(!r.ok) throw Error(r.status===403?'관리자 키를 확인해 주세요.':'로그인에 실패했습니다.');
+  const result=await fetch('https://pbpark.futurejive2.chatgpt.site/api/result',{cache:'no-store'});if(!result.ok)throw Error('최신 배정 결과를 불러오지 못했습니다.');
+  const settings=await fetch('https://pbpark.futurejive2.chatgpt.site/api/fixed',{headers:{authorization:'Bearer '+entered}});
+  if(!settings.ok)throw Error('고정세대 설정을 불러오지 못했습니다.');
+  const fixed=await settings.json();
+  published=await result.json();status();key=entered;$('key').value='';$('sessionStatus').textContent='';
+  draft=published?structuredClone(published):empty();draft.base=published?.updated??null;
+  if(fixed){
+   const assigned=new Set(Object.values(fixed).map(normalize));
+   for(const [id,slot] of Object.entries(draft.slots)){
+    if(fixed[id]){slot.label=fixed[id];slot.lock=true;}
+    else if(slot.lock||assigned.has(normalize(slot.label))){slot.label='';slot.lock=false;}
+   }
+   draft.wait=draft.wait.filter(unit=>!assigned.has(normalize(unit)));
+  }
+  initialDraft=JSON.stringify([draft.slots,draft.wait]);
+  for(const control of unitControls.values())control.selected=true;
+  $('login').hidden=true;$('panel').hidden=false;$('adminMessage').textContent='';render();
+ }catch(err){$('adminMessage').textContent=err.message;}
+};
+function resetDraw(state){
+ for(const slot of Object.values(state.slots))if(!slot.lock)slot.label='';
+ state.wait=[];
+}
+$('reset').onclick=()=>{
+ if(!draft||saving)return;
+ resetDraw(draft);
+ for(const control of unitControls.values())control.selected=true;
+ $('adminMessage').textContent='새 추첨을 준비했습니다. 참여 세대를 확인한 뒤 추첨하세요.';
+ render();
+};
+$('fixedReset').onclick=()=>{
+ if(!draft||saving)return;
+ for(const slot of Object.values(draft.slots))if(slot.lock){slot.lock=false;slot.label='';}
+ $('adminMessage').textContent='고정세대 지정을 지웠습니다. 적용하려면 고정세대 저장을 누르세요.';
+ render();
+};
+$('fixedSave').onclick=async()=>{
+ if(!draft||saving)return;
+ const fixed=Object.fromEntries(Object.entries(draft.slots).filter(([,slot])=>slot.lock).map(([id,slot])=>[id,formatUnit(slot.label)]));
+ const labels=Object.values(fixed).map(normalize);
+ if(new Set(labels).size!==labels.length){$('adminMessage').textContent='중복된 고정세대가 있습니다. 지도를 확인해 주세요.';return;}
+ saving=true;$('fixedSave').disabled=true;
+ try{
+  const r=await fetch('https://pbpark.futurejive2.chatgpt.site/api/fixed',{method:'PUT',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(fixed)});
+  const data=await r.json();if(!r.ok)throw Error(data.error);
+  $('adminMessage').textContent='고정세대를 저장했습니다. 다음 관리자 로그인에도 적용됩니다.';
+ }catch(err){$('adminMessage').textContent=err.message;}finally{saving=false;$('fixedSave').disabled=false;}
+};
+$('exit').onclick=()=>{
+ if(!draft||saving)return;
+ const changed=JSON.stringify([draft.slots,draft.wait])!==initialDraft;
+ if(changed&&!confirm('공개하지 않은 변경사항을 지우고 관리자 화면을 닫을까요?'))return;
+ key='';draft=null;$('login').hidden=false;$('panel').hidden=true;
+ $('admin').open=false;$('adminMessage').textContent='';
+ $('sessionStatus').textContent='관리자 모드를 종료했습니다.';
+ $('admin').querySelector('summary').focus();
+ render();read();
+};
+function shuffle(list){
+ for(let i=list.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[list[i],list[j]]=[list[j],list[i]];}
+ return list;
+}
+$('draw').onclick=()=>{
+ if(!draft||saving)return;
+ const assigned=new Set(Object.values(draft.slots).filter(s=>s.lock).map(s=>normalize(s.label)));
+ const participants=Array.from($('units').querySelectorAll('input:checked'),x=>x.value).filter(u=>!assigned.has(normalize(u)));
+ const queues=Object.fromEntries(['A','B','C'].map(d=>[d,shuffle(participants.filter(u=>u.startsWith(d)))]));
+ resetDraw(draft);
+ const free=Object.fromEntries(Object.keys(zones).map(z=>[z,spaces.filter(c=>c.zone===z&&draft.slots[c.id].open&&!draft.slots[c.id].lock)]));
+ for(const [d,z] of [['A','A'],['B','B'],['C','C'],['A','AB'],['B','AB'],['C','BC'],['B','BC']]){
+  while(queues[d].length&&free[z].length)draft.slots[free[z].shift().id].label=formatUnit(queues[d].shift());
+ }
+ draft.wait=[...queues.A,...queues.B,...queues.C];$('adminMessage').textContent='추첨을 완료했습니다. 지도와 대기 순번을 확인해 주세요.';render();
+};
+$('publish').onclick=async()=>{
+ if(!draft||saving||!confirm('이 배정 결과를 입주민에게 공개할까요?'))return;
+ const labels=Object.values(draft.slots).map(s=>normalize(s.label)).filter(s=>units.some(u=>normalize(u)===s));
+ if(new Set(labels).size!==labels.length){$('adminMessage').textContent='같은 세대가 두 칸 이상에 배정됐습니다. 지도를 확인해 주세요.';return;}
+ saving=true;$('publish').disabled=true;
+ try{
+  const r=await fetch('https://pbpark.futurejive2.chatgpt.site/api/result',{method:'PUT',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(draft)});
+  const data=await r.json();if(!r.ok)throw Error(data.error);
+  draft.base=data.updated;initialDraft=JSON.stringify([draft.slots,draft.wait]);published={slots:structuredClone(draft.slots),wait:[...draft.wait],updated:data.updated};status();$('adminMessage').textContent='확정했습니다. 입주민 링크에 새 결과가 표시됩니다.';
+ }catch(err){$('adminMessage').textContent=err.message;}finally{saving=false;$('publish').disabled=false;}
+};
+render();read();
+if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+setInterval(read,5000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!draft)read();});
+</script></html>
